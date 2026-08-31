@@ -176,7 +176,9 @@ I considered a denormalized `version_count` column. It's faster, but it has to b
 
 `ILIKE '%term%'` across both columns. It's predictable, needs no extra schema, and it's what people expect a search box to do.
 
-I looked at Postgres full-text search and decided against it. Stemming doesn't help on short proper nouns like service names, and relevance ranking over 20 rows isn't buying anything. The cost of the simple approach is that a leading wildcard can't use a B-tree index, so this is a sequential scan. Fine for a catalog of this size; if it grew, a `pg_trgm` GIN index makes the same queries index-backed without touching the application code.
+I looked at Postgres full-text search and decided against it, but not because it's worse in general. FTS matches whole words, so someone typing `pay` gets nothing back for "Payment Gateway" — and typing a few characters is exactly what a search box is for. The trade runs the other way too: `ILIKE` misses inflections, where FTS would stem `payments` to `payment` and match. I took substring matching as the more useful behaviour here.
+
+The other cost is that a leading wildcard can't use a B-tree index, so this is a sequential scan. Fine for a catalog of this size. The option that gets both substring matching and an index is a `pg_trgm` GIN index, which makes these exact queries index-backed without touching a line of application code — that's where I'd go first if the catalog grew.
 
 Search terms get escaped for `%`, `_` and `\` before they go into the query, with `ESCAPE '\'`. Without that, searching for `50%` quietly returns every row.
 
