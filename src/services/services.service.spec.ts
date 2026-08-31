@@ -243,17 +243,25 @@ describe('ServicesService', () => {
 
   describe('create', () => {
     it('translates a unique violation into 409 Conflict', async () => {
-      // Reachable only via duplicate version names in the payload: service
-      // names carry no unique constraint.
+      // The only unique constraint a create can trip is (service_id, name) on
+      // versions -- service names carry none -- so the payload that provokes
+      // it is one repeating a version name.
       const uniqueViolation = Object.assign(
         new QueryFailedError('INSERT', [], new Error('duplicate key')),
         { code: '23505' },
       );
       serviceRepo.save.mockRejectedValue(uniqueViolation);
 
-      await expect(
-        service.create({ name: 'Payment Gateway', description: 'x' }),
-      ).rejects.toBeInstanceOf(ConflictException);
+      const attempt = service.create({
+        name: 'Any Service',
+        description: 'x',
+        versions: [{ name: 'v1.0.0' }, { name: 'v1.0.0' }],
+      });
+
+      await expect(attempt).rejects.toBeInstanceOf(ConflictException);
+      await expect(attempt).rejects.toThrow(
+        'The submitted versions contain duplicate version names',
+      );
     });
 
     it('rethrows unrelated database errors untouched', async () => {
@@ -264,7 +272,11 @@ describe('ServicesService', () => {
       serviceRepo.save.mockRejectedValue(other);
 
       await expect(
-        service.create({ name: 'Payment Gateway', description: 'x' }),
+        service.create({
+          name: 'Any Service',
+          description: 'x',
+          versions: [{ name: 'v1.0.0' }],
+        }),
       ).rejects.toBe(other);
     });
 

@@ -95,6 +95,22 @@ describe('Services API (e2e)', () => {
         .expect(400));
   });
 
+  describe('GET /api/auth/me', () => {
+    it('returns the caller identified by the token', async () => {
+      const res = await asViewer(api().get('/api/auth/me')).expect(200);
+
+      expect(res.body).toEqual({
+        id: expect.any(String),
+        email: TEST_VIEWER.email,
+        role: 'viewer',
+      });
+      expect(res.body).not.toHaveProperty('passwordHash');
+    });
+
+    it('rejects an unauthenticated caller', () =>
+      api().get('/api/auth/me').expect(401));
+  });
+
   describe('authorization', () => {
     it('rejects an unauthenticated read', () =>
       api().get('/api/services').expect(401));
@@ -117,6 +133,57 @@ describe('Services API (e2e)', () => {
       asAdmin(api().post('/api/services'))
         .send({ name: 'Allowed', description: 'created by admin' })
         .expect(201));
+
+    // The reason JwtStrategy.validate() re-reads the user rather than trusting
+    // the token claims: deleting a user must take effect on the next request,
+    // not whenever their token happens to expire.
+    it('rejects a still-unexpired token whose user has been deleted', async () => {
+      const token = await login(TEST_VIEWER);
+
+      await api()
+        .get('/api/services')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+
+      await dataSource.query('DELETE FROM users WHERE email = $1', [
+        TEST_VIEWER.email,
+      ]);
+
+      // Same token, still cryptographically valid and well inside its expiry.
+      await api()
+        .get('/api/services')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(401);
+    });
+
+    it('reflects a role change without re-issuing the token', async () => {
+      const token = await login(TEST_VIEWER);
+
+      await api()
+        .post('/api/services')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: 'Before promotion', description: 'x' })
+        .expect(403);
+
+      await dataSource.query('UPDATE users SET role = $1 WHERE email = $2', [
+        'admin',
+        TEST_VIEWER.email,
+      ]);
+
+      // Prove the premise rather than asserting it in a comment: the token is
+      // unchanged and still claims "viewer", so a 201 can only mean the guard
+      // used the freshly-read database role.
+      const claims = JSON.parse(
+        Buffer.from(token.split('.')[1], 'base64url').toString(),
+      );
+      expect(claims.role).toBe('viewer');
+
+      await api()
+        .post('/api/services')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: 'After promotion', description: 'x' })
+        .expect(201);
+    });
   });
 
   describe('GET /api/services', () => {
