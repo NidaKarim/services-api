@@ -170,7 +170,14 @@ describe('Services API (e2e)', () => {
         TEST_VIEWER.email,
       ]);
 
-      // The token still says "viewer"; the guard uses the freshly-read role.
+      // Prove the premise rather than asserting it in a comment: the token is
+      // unchanged and still claims "viewer", so a 201 can only mean the guard
+      // used the freshly-read database role.
+      const claims = JSON.parse(
+        Buffer.from(token.split('.')[1], 'base64url').toString(),
+      );
+      expect(claims.role).toBe('viewer');
+
       await api()
         .post('/api/services')
         .set('Authorization', `Bearer ${token}`)
